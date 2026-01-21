@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Focus Speed Reader</title>
+    <style>
+        :root {
+            --bg-color: #1a1a1a;
+            --text-color: #e0e0e0;
+            --accent-color: #ff3333;
+            --font-size: 50px;
+        }
+
+        body {
+            margin: 0;
+            height: 100vh;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Courier New', Courier, monospace; /* Monospace helps stability, but sans-serif works too */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow: hidden;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        /* --- THE READER DISPLAY --- */
+        .reader-stage {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            position: relative;
+        }
+
+        /* The Reticle (Guides for the eye) */
+        .reticle-top, .reticle-bottom {
+            position: absolute;
+            width: 20px;
+            height: 2px;
+            background-color: #444;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+        .reticle-top { top: calc(50% - 50px); }
+        .reticle-bottom { top: calc(50% + 50px); }
+
+        /* The Word Container - Magic Centering Logic */
+        .word-display {
+            display: flex;
+            align-items: baseline; /* Aligns text on the baseline */
+            font-size: var(--font-size);
+            font-weight: bold;
+            user-select: none;
+        }
+
+        .word-part {
+            white-space: pre;
+        }
+
+        /* Push the prefix to the right so it ends at the center */
+        .prefix {
+            text-align: right;
+            width: 50vw; /* Takes up left half of screen */
+            padding-right: 1px; /* Slight gap */
+        }
+
+        /* The Pivot (Red Letter) sits exactly in the center */
+        .pivot {
+            color: var(--accent-color);
+            text-align: center;
+            width: auto;
+            transform: scale(1.1); /* Slight pop */
+        }
+
+        /* Push the suffix to the left so it starts at the center */
+        .suffix {
+            text-align: left;
+            width: 50vw; /* Takes up right half of screen */
+            padding-left: 1px;
+        }
+
+        /* --- INPUT AREA --- */
+        .input-area {
+            position: absolute;
+            top: 20%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 60%;
+            z-index: 10;
+        }
+        
+        textarea {
+            width: 100%;
+            height: 150px;
+            background: rgba(255,255,255,0.1);
+            border: 1px solid #555;
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            resize: none;
+            margin-bottom: 20px;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        button {
+            padding: 10px 30px;
+            font-size: 18px;
+            cursor: pointer;
+            background: #444;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            transition: background 0.2s;
+        }
+        button:hover { background: #666; }
+
+        /* --- CONTROLS (Bottom Right) --- */
+        .controls-container {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(5px);
+            border: 1px solid #444;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            min-width: 200px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        label {
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #888;
+        }
+
+        /* Slider Styling */
+        input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+        }
+
+        /* Dropdowns */
+        select {
+            background: #333;
+            color: white;
+            border: 1px solid #555;
+            padding: 5px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="reader-stage" id="readerStage">
+        <div class="reticle-top"></div>
+        <div class="word-display">
+            <span class="word-part prefix" id="dispPrefix"></span>
+            <span class="word-part pivot" id="dispPivot">Paste</span>
+            <span class="word-part suffix" id="dispSuffix">Text</span>
+        </div>
+        <div class="reticle-bottom"></div>
+    </div>
+
+    <div class="input-area" id="inputArea">
+        <textarea id="textInput" placeholder="Paste your text here to begin speed reading..."></textarea>
+        <button onclick="startReader()">Start Reading</button>
+    </div>
+
+    <div class="controls-container">
+        
+        <div class="control-group">
+            <label for="wpmSlider">Speed: <span id="wpmValue">300</span> WPM</label>
+            <input type="range" id="wpmSlider" min="100" max="800" step="50" value="300" oninput="updateWPM(this.value)">
+        </div>
+
+        <div class="control-group">
+            <label>Background</label>
+            <select id="bgSelect" onchange="updateTheme()">
+                <option value="dark-grey">Dark Grey</option>
+                <option value="very-dark">Midnight (Almost Black)</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label>Text Color</label>
+            <select id="textSelect" onchange="updateTheme()">
+                <option value="light-grey">Light Grey</option>
+                <option value="white">Pure White</option>
+                <option value="off-white">Off-White (Cream)</option>
+            </select>
+        </div>
+
+        <div class="control-group" style="flex-direction: row; justify-content: space-between;">
+             <button id="actionBtn" onclick="togglePause()" style="width:100%; font-size: 14px;">Pause</button>
+             <button onclick="resetReader()" style="width:100%; margin-left:10px; font-size:14px; background:#833">Stop</button>
+        </div>
+
+    </div>
+
+    <script>
+        // State
+        let words = [];
+        let currentIndex = 0;
+        let isPlaying = false;
+        let wpm = 300;
+        let intervalId = null;
+
+        // Elements
+        const dispPrefix = document.getElementById('dispPrefix');
+        const dispPivot = document.getElementById('dispPivot');
+        const dispSuffix = document.getElementById('dispSuffix');
+        const inputArea = document.getElementById('inputArea');
+        const actionBtn = document.getElementById('actionBtn');
+        const wpmValueDisplay = document.getElementById('wpmValue');
+
+        // Logic: Calculate the Optimal Recognition Point (ORP)
+        // This determines which letter is colored red
+        function getPivotIndex(length) {
+            if (length === 1) return 0; // 1st letter
+            if (length >= 2 && length <= 5) return 1; // 2nd letter
+            if (length >= 6 && length <= 9) return 2; // 3rd letter
+            if (length >= 10 && length <= 13) return 3; // 4th letter
+            return 4; // 5th letter for very long words
+        }
+
+        function renderWord(word) {
+            // Strip punctuation for calculation but keep for display? 
+            // Simple approach: Use raw word
+            const length = word.length;
+            const pivotIdx = getPivotIndex(length);
+
+            const prefix = word.substring(0, pivotIdx);
+            const pivotChar = word.substring(pivotIdx, pivotIdx + 1);
+            const suffix = word.substring(pivotIdx + 1);
+
+            dispPrefix.textContent = prefix;
+            dispPivot.textContent = pivotChar;
+            dispSuffix.textContent = suffix;
+        }
+
+        function tick() {
+            if (currentIndex >= words.length) {
+                resetReader();
+                return;
+            }
+
+            renderWord(words[currentIndex]);
+            currentIndex++;
+        }
+
+        function startReader() {
+            const rawText = document.getElementById('textInput').value;
+            if (!rawText.trim()) return;
+
+            // Split by spaces, newlines, tabs
+            words = rawText.trim().split(/\s+/);
+            currentIndex = 0;
+            
+            inputArea.classList.add('hidden');
+            isPlaying = true;
+            actionBtn.textContent = "Pause";
+            
+            startInterval();
+        }
+
+        function startInterval() {
+            if (intervalId) clearInterval(intervalId);
+            const msPerWord = 60000 / wpm;
+            intervalId = setInterval(tick, msPerWord);
+        }
+
+        function togglePause() {
+            if (!words.length) return; // Haven't started yet
+
+            if (isPlaying) {
+                clearInterval(intervalId);
+                isPlaying = false;
+                actionBtn.textContent = "Resume";
+            } else {
+                isPlaying = true;
+                actionBtn.textContent = "Pause";
+                startInterval();
+            }
+        }
+
+        function resetReader() {
+            clearInterval(intervalId);
+            isPlaying = false;
+            currentIndex = 0;
+            inputArea.classList.remove('hidden');
+            dispPrefix.textContent = "";
+            dispPivot.textContent = "Ready";
+            dispSuffix.textContent = "";
+            actionBtn.textContent = "Pause";
+        }
+
+        function updateWPM(val) {
+            wpm = val;
+            wpmValueDisplay.textContent = val;
+            if (isPlaying) {
+                startInterval(); // Update speed in real-time
+            }
+        }
+
+        // Theme Management
+        function updateTheme() {
+            const root = document.documentElement;
+            const bgVal = document.getElementById('bgSelect').value;
+            const textVal = document.getElementById('textSelect').value;
+
+            // Background Logic
+            if (bgVal === 'dark-grey') root.style.setProperty('--bg-color', '#333333');
+            if (bgVal === 'very-dark') root.style.setProperty('--bg-color', '#0f0f0f');
+
+            // Text Logic
+            if (textVal === 'light-grey') root.style.setProperty('--text-color', '#b0b0b0');
+            if (textVal === 'white') root.style.setProperty('--text-color', '#ffffff');
+            if (textVal === 'off-white') root.style.setProperty('--text-color', '#f8f8e7');
+        }
+
+        // Initialize Themes
+        updateTheme();
+    </script>
+</body>
+</html>
